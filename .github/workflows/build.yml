@@ -1,0 +1,66 @@
+name: Godot iOS test
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Godot 3 release version
+        default: '3.5.3'
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GODOT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download private project
+        run: |
+          gh release download project --pattern Godot_Recovered_Project.zip
+          unzip -q Godot_Recovered_Project.zip -d source
+      - name: Install Godot and templates
+        run: |
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_osx.universal.zip" -o godot.zip
+          unzip -q godot.zip
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o templates.zip
+          unzip -q templates.zip
+          mkdir -p "$HOME/Library/Application Support/Godot/templates"
+          mv templates "$HOME/Library/Application Support/Godot/templates/${GODOT_VERSION}.stable"
+      - name: Export and build unsigned
+        run: |
+          PROJECT=$(find "$PWD/source" -name project.godot -print -quit)
+          test -n "$PROJECT"
+          DIR=$(dirname "$PROJECT")
+          mkdir -p "$PWD/output"
+          OUT="$PWD/output"
+          GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          cat > "$DIR/export_presets.cfg" <<'EOF'
+          [preset.0]
+          name="iOS"
+          platform="iOS"
+          runnable=true
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          [preset.0.options]
+          application/app_store_team_id="AAAAAAAAAA"
+          application/bundle_identifier="org.privatebuild.game"
+          application/short_version="1.0"
+          application/version="1.0"
+          architectures/arm64=true
+          EOF
+          "$GODOT" --path "$DIR" --no-window --export iOS "$OUT/Game.ipa" > "$RUNNER_TEMP/godot.log" 2>&1 || true
+          PROJ=$(find "$OUT" -name '*.xcodeproj' -print -quit)
+          test -n "$PROJ" || { echo "Godot export failed (private log suppressed)"; exit 1; }
+          xcodebuild -project "$PROJ" -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/xcode.log" 2>&1 || { echo "Xcode build failed (private log suppressed)"; exit 1; }
+          APP=$(find "$RUNNER_TEMP/build/Build/Products" -name '*.app' -maxdepth 3 -print -quit)
+          test -n "$APP"
+          mkdir -p package/Payload
+          cp -R "$APP" package/Payload/
+          (cd package && zip -qry ../Game-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Game-unsigned
+          path: Game-unsigned.ipa
