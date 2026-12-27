@@ -147,6 +147,41 @@ workflows:
       - name: Build unsigned IPA
         script: |
           PROJ=$(cat "$CM_BUILD_DIR/.build-temp/project_path")
+          python3 - "$PROJ" <<'PY'
+          import sys,re
+          from pathlib import Path
+          root=Path(sys.argv[1]).parent
+          candidates=[p for p in root.rglob("*") if p.suffix in (".m",".mm",".cpp") and re.search(r"\bUIApplicationMain\s*\(",p.read_text(errors="ignore"))]
+          assert len(candidates)==1, "Expected one native iOS entry point"
+          p=candidates[0]
+          s=p.read_text()
+          prefix=r'''
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <unistd.h>
+          #include <sys/stat.h>
+          #include <fcntl.h>
+          #include <limits.h>
+          __attribute__((constructor)) static void native_diagnostic_start(void) {
+              const char *home=getenv("HOME");
+              if (!home) return;
+              char path[PATH_MAX];
+              snprintf(path,sizeof(path),"%s/Documents",home);
+              mkdir(path,0755);
+              snprintf(path,sizeof(path),"%s/Documents/debug.txt",home);
+              int fd=open(path,O_WRONLY|O_CREAT|O_APPEND,0644);
+              if(fd<0) return;
+              dup2(fd,STDOUT_FILENO);
+              dup2(fd,STDERR_FILENO);
+              close(fd);
+              setvbuf(stdout,NULL,_IONBF,0);
+              setvbuf(stderr,NULL,_IONBF,0);
+              fprintf(stderr,"Native runtime startup before UIApplicationMain\n");
+          }
+          '''
+          p.write_text(prefix+"\n"+s)
+          print("Patched native entry point:",p.name)
+          PY
           xcodebuild -list -json -project "$PROJ" > "$CM_BUILD_DIR/.build-temp/schemes.json"
           SCHEME=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["project"]; s=p.get("schemes",[]); assert s, "No Xcode schemes"; print("Game" if "Game" in s else s[0])' "$CM_BUILD_DIR/.build-temp/schemes.json")
           echo "Building scheme: $SCHEME"
