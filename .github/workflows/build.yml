@@ -110,17 +110,34 @@ jobs:
           "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.ipa" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ"
+          test -s "$PWD/output/Game.pck"
           echo "$PROJ" > "$RUNNER_TEMP/project_path"
       - name: Build unsigned IPA
         run: |
           PROJ=$(cat "$RUNNER_TEMP/project_path")
-          xcodebuild -project "$PROJ" -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build
-          APP=$(find "$RUNNER_TEMP/build/Build/Products" -name '*.app' -maxdepth 3 -print -quit)
+          xcodebuild -list -json -project "$PROJ" > "$RUNNER_TEMP/schemes.json"
+          SCHEME=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["project"]; s=p.get("schemes",[]); assert s, "No Xcode schemes"; print("Game" if "Game" in s else s[0])' "$RUNNER_TEMP/schemes.json")
+          echo "Building scheme: $SCHEME"
+          set -o pipefail
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$RUNNER_TEMP/xcode-build.log"
+          APP=$(find "$RUNNER_TEMP/build/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)
           test -n "$APP"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
+          test -s "$APP/$EXE"
+          lipo -verify_arch arm64 "$APP/$EXE"
+          test -n "$(find "$APP" -name '*.pck' -size +0c -print -quit)"
           mkdir -p package/Payload
           cp -R "$APP" package/Payload/
           (cd package && zip -qry ../Game-unsigned.ipa Payload)
+          unzip -tq Game-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Game-unsigned
           path: Game-unsigned.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xcode-build-log
+          path: ${{ runner.temp }}/xcode-build.log
+          if-no-files-found: ignore
