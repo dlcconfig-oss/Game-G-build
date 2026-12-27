@@ -33,7 +33,7 @@ jobs:
           retention-days: 1
   build:
     needs: recover
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     env:
       GODOT_VERSION: ${{ inputs.version }}
     steps:
