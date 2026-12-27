@@ -9,22 +9,39 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: macos-15-intel
+  recover:
+    runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      GODOT_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Download APK and recover project
         run: |
           gh release download V1.0 --pattern Game.apk
-          curl -fL https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-macos.zip -o gdre.zip
+          curl -fL https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-linux.zip -o gdre.zip
           unzip -q gdre.zip -d gdre
-          GDRE=$(find "$PWD/gdre" -type f -path '*/Contents/MacOS/*' -perm -111 -print -quit)
+          GDRE=$(find "$PWD/gdre" -type f \( -iname '*gdre*linux*' -o -iname 'gdre_tools*' \) ! -name '*.pck' ! -name '*.zip' -print -quit)
           test -n "$GDRE"
+          chmod +x "$GDRE"
           "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source" > "$RUNNER_TEMP/recovery.log" 2>&1 || { echo "Recovery failed (private log suppressed)"; exit 1; }
           test -n "$(find source -name project.godot -print -quit)"
+          tar -czf recovered.tar.gz source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-project
+          path: recovered.tar.gz
+          retention-days: 1
+  build:
+    needs: recover
+    runs-on: macos-15-intel
+    env:
+      GODOT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: recovered-project
+      - name: Unpack recovered project
+        run: tar -xzf recovered.tar.gz
       - name: Install Godot and templates
         run: |
           curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_osx.universal.zip" -o godot.zip
