@@ -81,13 +81,23 @@ jobs:
           EOF
           "$GODOT" --version
           "$GODOT" --path "$DIR" --no-window --editor --quit > "$RUNNER_TEMP/import.log" 2>&1 || true
-          "$GODOT" --path "$DIR" --no-window --export "iOS" "$OUT/Game.ipa" > "$RUNNER_TEMP/godot.log" 2>&1 || true
+          "$GODOT" --path "$DIR" --no-window --export "iOS" "$OUT/Game.xcodeproj" > "$RUNNER_TEMP/godot.log" 2>&1 || true
           python3 - <<'PY'
           import os, re
           from pathlib import Path
           for name in ("import", "godot"):
               s = (Path(os.environ["RUNNER_TEMP"]) / (name + ".log")).read_text(errors="replace")
               print(name, "errors:", len(re.findall(r"(?im)^.*(?:ERROR:|SCRIPT ERROR:)", s)))
+              for line in s.splitlines():
+                  if "ERROR:" in line:
+                      # Only expose engine diagnostics without resource paths or script content.
+                      msg = line.split("ERROR:", 1)[1].strip()
+                      if re.search(r"(?i)res://|user://|\.gd\b|\.tscn\b|\.tres\b|script|/Users/", msg):
+                          print("Error category: resource or script diagnostic (redacted)")
+                      elif re.fullmatch(r"[A-Za-z0-9 _.,:()'\-]+", msg) and re.search(r"(?i)export|template|preset|team|bundle|xcode|platform|project|extension", msg):
+                          print("Engine diagnostic:", msg[:200])
+                      else:
+                          print("Error category: other engine diagnostic (redacted)")
               for line in s.splitlines():
                   if re.match(r"^\s*(?:at:|At:|\s*<C\+\+ Source>)", line):
                       m = re.search(r"([A-Za-z_][A-Za-z_0-9]*\.cpp):([0-9]+)", line)
