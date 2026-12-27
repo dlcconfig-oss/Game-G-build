@@ -15,7 +15,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Download APK and recover project
+      - name: Recover Godot project from APK
         run: |
           gh release download V1.0 --pattern Game.apk
           curl -fL https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-linux.zip -o gdre.zip
@@ -23,15 +23,8 @@ jobs:
           GDRE=$(find "$PWD/gdre" -type f \( -iname '*gdre*linux*' -o -iname 'gdre_tools*' \) ! -name '*.pck' ! -name '*.zip' -print -quit)
           test -n "$GDRE"
           chmod +x "$GDRE"
-          "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source" > "$RUNNER_TEMP/recovery.log" 2>&1 || { echo "Recovery failed (private log suppressed)"; exit 1; }
+          "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source"
           test -n "$(find source -name project.godot -print -quit)"
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          p = next(Path("source").rglob("project.godot"))
-          m = re.search(r"(?m)^config_version\s*=\s*(\d+)", p.read_text(errors="replace"))
-          print("Project config format:", m.group(1) if m else "unknown")
-          PY
           tar -czf recovered.tar.gz source
       - uses: actions/upload-artifact@v4
         with:
@@ -47,24 +40,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: recovered-project
-      - name: Unpack recovered project
+      - name: Unpack project
         run: tar -xzf recovered.tar.gz
-      - name: Install Godot and templates
+      - name: Install Godot and iOS templates
         run: |
           curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_osx.universal.zip" -o godot.zip
           unzip -q godot.zip
-          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o templates.zip
-          unzip -q templates.zip
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o templates.tpz
+          unzip -q templates.tpz
           mkdir -p "$HOME/Library/Application Support/Godot/templates"
           mv templates "$HOME/Library/Application Support/Godot/templates/${GODOT_VERSION}.stable"
-      - name: Export and build unsigned
+      - name: Export Xcode project
         run: |
           PROJECT=$(find "$PWD/source" -name project.godot -print -quit)
           test -n "$PROJECT"
           DIR=$(dirname "$PROJECT")
-          mkdir -p "$PWD/output"
-          OUT="$PWD/output"
-          GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          mkdir -p output
           cat > "$DIR/export_presets.cfg" <<'EOF'
           [preset.0]
           name="iOS"
@@ -78,78 +69,29 @@ jobs:
           exclude_filter=""
           [preset.0.options]
           application/app_store_team_id="AAAAAAAAAA"
-          application/export_project_only=true
-          application/code_sign_identity_release="iPhone Distribution"
-          application/export_method_release=2
           application/identifier="org.privatebuild.game"
           application/short_version="1.0"
           application/version="1.0"
           architectures/arm64=true
           icons/app_store_1024x1024="res://ios_opaque_icon.png"
           EOF
-          python3 - "$DIR/project.godot" <<'PY'
-          import sys, re
-          from pathlib import Path
-          p = Path(sys.argv[1])
-          s = p.read_text(encoding="utf-8-sig")
-          keys = ["vram_compression/import_etc2", "vram_compression/import_pvrtc"]
-          for k in keys:
-              s = re.sub(r"(?m)^" + re.escape(k) + r"\s*=.*\n?", "", s)
-          values = "\n" + "\n".join(k + "=true" for k in keys) + "\n"
-          if re.search(r"(?m)^\[rendering\]\s*$", s):
-              s = re.sub(r"(?m)^\[rendering\][ \t]*$", "[rendering]" + values, s, count=1)
-          else:
-              s += "\n[rendering]" + values
-          p.write_text(s, encoding="utf-8")
-          PY
           python3 - "$DIR/ios_opaque_icon.png" <<'PY'
           import struct, zlib, sys
-          def chunk(t, d):
-              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t+d))
-          n = 1024
-          raw = (b"\x00" + b"\x36\x42\x56" * n) * n
-          with open(sys.argv[1], "wb") as f:
-              f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n,n,8,2,0,0,0)) + chunk(b"IDAT",zlib.compress(raw)) + chunk(b"IEND",b""))
+          def chunk(t,d): return struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d))
+          n=1024
+          raw=(b"\x00"+b"\x36\x42\x56"*n)*n
+          with open(sys.argv[1],"wb") as f:
+              f.write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",n,n,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
           PY
-          "$GODOT" --version
-          "$GODOT" --path "$DIR" --no-window --editor --quit > "$RUNNER_TEMP/import.log" 2>&1 || true
-          "$GODOT" --path "$DIR" --no-window --export "iOS" "$OUT/Game.ipa" > "$RUNNER_TEMP/godot.log" 2>&1 || true
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          for name in ("import", "godot"):
-              s = (Path(os.environ["RUNNER_TEMP"]) / (name + ".log")).read_text(errors="replace")
-              print(name, "errors:", len(re.findall(r"(?im)^.*(?:ERROR:|SCRIPT ERROR:)", s)))
-              for line in s.splitlines():
-                  if "ERROR:" in line:
-                      # Only expose engine diagnostics without resource paths or script content.
-                      msg = line.split("ERROR:", 1)[1].strip()
-                      if re.search(r"(?i)res://|user://|\.gd\b|\.tscn\b|\.tres\b|script|/Users/", msg):
-                          print("Error category: resource or script diagnostic (redacted)")
-                      elif re.fullmatch(r"[A-Za-z0-9 _.,:()'\-]+", msg) and re.search(r"(?i)export|template|preset|team|bundle|xcode|platform|project|extension", msg):
-                          print("Engine diagnostic:", msg[:200])
-                      else:
-                          msg = re.sub(r'["\x27][^"\x27]*["\x27]', '[redacted]', msg)
-                          msg = re.sub(r'\S*[/\\]\S*', '[path]', msg)
-                          print("Engine diagnostic:", msg[:300])
-              for line in s.splitlines():
-                  if re.match(r"^\s*(?:at:|At:|\s*<C\+\+ Source>)", line):
-                      m = re.search(r"([A-Za-z_][A-Za-z_0-9]*\.cpp):([0-9]+)", line)
-                      if m:
-                          print("Engine error location:", m.group(1), m.group(2))
-              for label, pattern in {
-                  "missing templates": r"(?i)(?:template.{0,80}(?:not found|missing)|no export template)",
-                  "script parse errors": r"(?i)parse error",
-                  "invalid project version": r"(?i)(?:project.{0,80}(?:newer version|incompatible)|config_version.{0,40}unsupported)",
-                  "graphics initialization": r"(?i)(?:unable to initialize|failed to initialize|could not initialize).{0,50}(?:video|opengl|display)",
-                  "signing configuration": r"(?i)(?:team id|provisioning profile|code sign)",
-                  "export preset error": r"(?i)(?:invalid export preset|preset.{0,40}not found)",
-              }.items():
-                  print(label, bool(re.search(pattern, s)))
-          PY
-          PROJ=$(find "$OUT" -name '*.xcodeproj' -print -quit)
-          test -n "$PROJ" || { echo "Godot export failed (private log suppressed)"; exit 1; }
-          xcodebuild -project "$PROJ" -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/xcode.log" 2>&1 || { echo "Xcode build failed (private log suppressed)"; exit 1; }
+          GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.ipa" || true
+          PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
+          test -n "$PROJ"
+          echo "$PROJ" > "$RUNNER_TEMP/project_path"
+      - name: Build unsigned IPA
+        run: |
+          PROJ=$(cat "$RUNNER_TEMP/project_path")
+          xcodebuild -project "$PROJ" -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build
           APP=$(find "$RUNNER_TEMP/build/Build/Products" -name '*.app' -maxdepth 3 -print -quit)
           test -n "$APP"
           mkdir -p package/Payload
