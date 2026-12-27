@@ -1,4 +1,4 @@
-name: Godot iOS test
+name: APK to iOS IPA
 on:
   workflow_dispatch:
     inputs:
@@ -16,14 +16,15 @@ jobs:
       GODOT_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Download private project
+      - name: Download APK and recover project
         run: |
-          if [ -f project.part08 ]; then
-            cat project.part0[0-8] > Godot_Recovered_Project.zip
-          else
-            gh release download project --pattern Godot_Recovered_Project.zip
-          fi
-          unzip -q Godot_Recovered_Project.zip -d source
+          gh release download V1.0 --pattern Game.apk
+          curl -fL https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-macos.zip -o gdre.zip
+          unzip -q gdre.zip -d gdre
+          GDRE=$(find "$PWD/gdre" -type f -path '*/Contents/MacOS/*' -perm -111 -print -quit)
+          test -n "$GDRE"
+          "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source" > "$RUNNER_TEMP/recovery.log" 2>&1 || { echo "Recovery failed (private log suppressed)"; exit 1; }
+          test -n "$(find source -name project.godot -print -quit)"
       - name: Install Godot and templates
         run: |
           curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_osx.universal.zip" -o godot.zip
