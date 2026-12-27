@@ -1,3 +1,44 @@
+name: APK to iOS IPA
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Godot 3 release version
+        default: '3.5.3'
+        required: true
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover Godot project from APK
+        run: |
+          gh release download V1.0 --pattern Game.apk
+          curl -fL https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-linux.zip -o gdre.zip
+          unzip -q gdre.zip -d gdre
+          GDRE=$(find "$PWD/gdre" -type f \( -iname '*gdre*linux*' -o -iname 'gdre_tools*' \) ! -name '*.pck' ! -name '*.zip' -print -quit)
+          test -n "$GDRE"
+          chmod +x "$GDRE"
+          "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source"
+          test -n "$(find source -name project.godot -print -quit)"
+          tar -czf recovered.tar.gz source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-project
+          path: recovered.tar.gz
+          retention-days: 1
+  build:
+    needs: recover
+    runs-on: macos-15-intel
+    env:
+      GODOT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
           name: recovered-project
       - name: Unpack project
         run: tar -xzf recovered.tar.gz
@@ -83,4 +124,3 @@
         with:
           name: Game-unsigned
           path: Game-unsigned.ipa
-
