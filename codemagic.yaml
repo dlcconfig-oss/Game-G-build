@@ -108,6 +108,9 @@ workflows:
           cp -R "$APP" package/Payload/
           (cd package && zip -qry ../Game-unsigned.ipa Payload)
           unzip -tq Game-unsigned.ipa
+          zip -0 -q Game-unsigned.zip Game-unsigned.ipa
+          unzip -tq Game-unsigned.zip
     artifacts:
       - Game-unsigned.ipa
+      - Game-unsigned.zip
       - .build-temp/xcode-build.log
