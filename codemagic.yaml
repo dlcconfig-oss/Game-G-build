@@ -1,0 +1,115 @@
+workflows:
+  godot-ios:
+    name: Godot APK to unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      vars:
+        GODOT_VERSION: "3.5.3"
+    scripts:
+      - name: Recover Godot project
+        script: |
+          set -e
+          mkdir -p "$CM_BUILD_DIR/.build-temp"
+          cd "$CM_BUILD_DIR"
+          curl -fL https://github.com/dlcconfig-oss/Game-G-build/releases/download/V1.0/Game.apk -o Game.apk
+          curl -fL https://api.github.com/repos/GDRETools/gdsdecomp/releases/tags/v2.7.4 -o gdre-release.json
+          URL=$(python3 -c 'import json; a=json.load(open("gdre-release.json"))["assets"]; print(next(x["browser_download_url"] for x in a if "mac" in x["name"].lower() and x["name"].endswith(".zip")))')
+          curl -fL "$URL" -o gdre.zip
+          unzip -q gdre.zip -d gdre
+          GDRE=$(find gdre -type f -path '*/Contents/MacOS/*' -print -quit)
+          test -n "$GDRE"
+          chmod +x "$GDRE"
+          "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source"
+          test -n "$(find source -name project.godot -print -quit)"
+      - name: Install Godot and iOS templates
+        script: |
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_osx.universal.zip" -o godot.zip
+          unzip -q godot.zip
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o templates.tpz
+          unzip -q templates.tpz
+          mkdir -p "$HOME/Library/Application Support/Godot/templates"
+          mv templates "$HOME/Library/Application Support/Godot/templates/${GODOT_VERSION}.stable"
+      - name: Export Xcode project
+        script: |
+          PROJECT=$(find "$PWD/source" -name project.godot -print -quit)
+          test -n "$PROJECT"
+          DIR=$(dirname "$PROJECT")
+          mkdir -p output
+          cat > "$DIR/export_presets.cfg" <<'EOF'
+          [preset.0]
+          name="iOS"
+          platform="iOS"
+          runnable=true
+          custom_features=""
+          script_export_mode=1
+          script_encryption_key=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          [preset.0.options]
+          application/app_store_team_id="AAAAAAAAAA"
+          application/identifier="org.privatebuild.game"
+          application/short_version="1.0"
+          application/version="1.0"
+          architectures/arm64=true
+          icons/app_store_1024x1024="res://ios_opaque_icon.png"
+          EOF
+          python3 - "$DIR/ios_opaque_icon.png" <<'PY'
+          import struct, zlib, sys
+          def chunk(t,d): return struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d))
+          n=1024
+          raw=(b"\x00"+b"\x36\x42\x56"*n)*n
+          with open(sys.argv[1],"wb") as f:
+              f.write(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",n,n,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
+          PY
+          python3 - "$DIR/project.godot" <<'PY'
+          import re, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text(encoding="utf-8-sig")
+          settings = {
+              "vram_compression/import_pvrtc": "true",
+              "vram_compression/import_etc2": "true",
+          }
+          for key in settings:
+              s = re.sub(r"(?m)^" + re.escape(key) + r"=.*\n?", "", s)
+          lines = s.splitlines()
+          out = []
+          inserted = False
+          for line in lines:
+              out.append(line)
+              if line.strip() == "[rendering]" and not inserted:
+                  out.extend(f"{k}={v}" for k, v in settings.items())
+                  inserted = True
+          if not inserted:
+              out.extend(["", "[rendering]"] + [f"{k}={v}" for k, v in settings.items()])
+          p.write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
+          GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.ipa" || true
+          PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
+          test -n "$PROJ"
+          test -s "$PWD/output/Game.pck"
+          echo "$PROJ" > "$CM_BUILD_DIR/.build-temp/project_path"
+      - name: Build unsigned IPA
+        script: |
+          PROJ=$(cat "$CM_BUILD_DIR/.build-temp/project_path")
+          xcodebuild -list -json -project "$PROJ" > "$CM_BUILD_DIR/.build-temp/schemes.json"
+          SCHEME=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["project"]; s=p.get("schemes",[]); assert s, "No Xcode schemes"; print("Game" if "Game" in s else s[0])' "$CM_BUILD_DIR/.build-temp/schemes.json")
+          echo "Building scheme: $SCHEME"
+          set -o pipefail
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/.build-temp/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$CM_BUILD_DIR/.build-temp/xcode-build.log"
+          APP=$(find "$CM_BUILD_DIR/.build-temp/build/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)
+          test -n "$APP"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
+          test -s "$APP/$EXE"
+          lipo -verify_arch arm64 "$APP/$EXE"
+          test -n "$(find "$APP" -name '*.pck' -size +0c -print -quit)"
+          mkdir -p package/Payload
+          cp -R "$APP" package/Payload/
+          (cd package && zip -qry ../Game-unsigned.ipa Payload)
+          unzip -tq Game-unsigned.ipa
+    artifacts:
+      - Game-unsigned.ipa
+      - .build-temp/xcode-build.log
