@@ -33,7 +33,7 @@ jobs:
           retention-days: 1
   build:
     needs: recover
-    runs-on: macos-15
+    runs-on: macos-14
     env:
       GODOT_VERSION: ${{ inputs.version }}
     steps:
