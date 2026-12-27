@@ -95,6 +95,49 @@ workflows:
           else: s+="\n[debug]\n"+block
           p.write_text(s)
           PY
+          cat > "$DIR/ios_diagnostic.gd" <<'GD'
+          extends CanvasLayer
+          var label
+          var elapsed = 0.0
+          var last_scene = ""
+          var file = File.new()
+          func _ready():
+              layer = 100
+              label = Label.new()
+              label.rect_position = Vector2(12, 45)
+              label.add_color_override("font_color", Color(1,1,0))
+              add_child(label)
+              file.open("user://ios-diagnostic.txt", File.WRITE)
+              record("Diagnostic started")
+          func record(message):
+              print(message)
+              if file.is_open():
+                  file.store_line(message)
+                  file.flush()
+          func _process(delta):
+              elapsed += delta
+              if elapsed < 1.0:
+                  return
+              elapsed = 0.0
+              var scene = get_tree().current_scene
+              var state = "none"
+              if is_instance_valid(scene):
+                  state = "loaded"
+              var msg = "Godot " + str(Engine.get_version_info().get("string", "")) + " | Scene: " + state + "\nFPS: " + str(Engine.get_frames_per_second()) + " | Static MB: " + str(OS.get_static_memory_usage()/1048576.0)
+              label.text = msg
+              record(msg)
+          GD
+          python3 - "$DIR/project.godot" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1]); s=p.read_text()
+          entry='IOSDiagnostic="*res://ios_diagnostic.gd"\n'
+          if re.search(r"(?m)^\[autoload\][ \t]*$",s):
+              s=re.sub(r"(?m)^\[autoload\][ \t]*\n",lambda m:m.group()+entry,s,count=1)
+          else:
+              s+="\n[autoload]\n"+entry
+          p.write_text(s)
+          PY
           GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
           "$GODOT" --path "$DIR" --no-window --export-debug iOS "$PWD/output/Game.xcodeproj" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
