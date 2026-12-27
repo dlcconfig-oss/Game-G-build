@@ -84,8 +84,19 @@ workflows:
               out.extend(["", "[rendering]"] + [f"{k}={v}" for k, v in settings.items()])
           p.write_text("\n".join(out) + "\n", encoding="utf-8")
           PY
+          python3 - "$DIR/project.godot" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1]); s=p.read_text()
+          for k in ("file_logging/enable_file_logging","file_logging/enable_file_logging.pc","file_logging/log_path","stdout/verbose_stdout"):
+              s=re.sub(r"(?m)^"+re.escape(k)+r"=.*\n?", "", s)
+          block='file_logging/enable_file_logging=true\nfile_logging/enable_file_logging.pc=true\nfile_logging/log_path="user://logs/godot.log"\nstdout/verbose_stdout=true\n'
+          if re.search(r"(?m)^\[debug\]\s*$",s): s=re.sub(r"(?m)^\[debug\][ \t]*\n",lambda m:m.group()+block,s,count=1)
+          else: s+="\n[debug]\n"+block
+          p.write_text(s)
+          PY
           GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
-          "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.xcodeproj" || true
+          "$GODOT" --path "$DIR" --no-window --export-debug iOS "$PWD/output/Game.xcodeproj" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ"
           test -n "$(find "$PWD/output" -name "*.pck" -size +0c -print -quit)"
@@ -97,9 +108,11 @@ workflows:
           SCHEME=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["project"]; s=p.get("schemes",[]); assert s, "No Xcode schemes"; print("Game" if "Game" in s else s[0])' "$CM_BUILD_DIR/.build-temp/schemes.json")
           echo "Building scheme: $SCHEME"
           set -eo pipefail
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/.build-temp/build" IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$CM_BUILD_DIR/.build-temp/xcode-build.log"
-          APP=$(find "$CM_BUILD_DIR/.build-temp/build/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/.build-temp/build" IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$CM_BUILD_DIR/.build-temp/xcode-build.log"
+          APP=$(find "$CM_BUILD_DIR/.build-temp/build/Build/Products/Debug-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)
           test -n "$APP"
+          /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$APP/Info.plist"
           EXE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
           test -s "$APP/$EXE"
           lipo -verify_arch arm64 "$APP/$EXE"
