@@ -73,7 +73,25 @@ jobs:
           application/version="1.0"
           architectures/arm64=true
           EOF
+          "$GODOT" --version
+          "$GODOT" --path "$DIR" --no-window --editor --quit > "$RUNNER_TEMP/import.log" 2>&1 || true
           "$GODOT" --path "$DIR" --no-window --export iOS "$OUT/Game.ipa" > "$RUNNER_TEMP/godot.log" 2>&1 || true
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          for name in ("import", "godot"):
+              s = (Path(os.environ["RUNNER_TEMP"]) / (name + ".log")).read_text(errors="replace")
+              print(name, "errors:", len(re.findall(r"(?im)^.*(?:ERROR:|SCRIPT ERROR:)", s)))
+              for label, pattern in {
+                  "missing templates": r"(?i)(?:template.{0,80}(?:not found|missing)|no export template)",
+                  "script parse errors": r"(?i)parse error",
+                  "invalid project version": r"(?i)(?:project.{0,80}(?:newer version|incompatible)|config_version.{0,40}unsupported)",
+                  "graphics initialization": r"(?i)(?:unable to initialize|failed to initialize|could not initialize).{0,50}(?:video|opengl|display)",
+                  "signing configuration": r"(?i)(?:team id|provisioning profile|code sign)",
+                  "export preset error": r"(?i)(?:invalid export preset|preset.{0,40}not found)",
+              }.items():
+                  print(label, bool(re.search(pattern, s)))
+          PY
           PROJ=$(find "$OUT" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ" || { echo "Godot export failed (private log suppressed)"; exit 1; }
           xcodebuild -project "$PROJ" -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/xcode.log" 2>&1 || { echo "Xcode build failed (private log suppressed)"; exit 1; }
