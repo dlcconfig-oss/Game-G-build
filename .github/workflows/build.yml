@@ -4,7 +4,7 @@ on:
     inputs:
       version:
         description: Godot 3 release version
-        default: '3.5.3'
+        default: '3.6'
         required: true
 permissions:
   contents: read
@@ -107,6 +107,8 @@ jobs:
           p.write_text("\n".join(out) + "\n", encoding="utf-8")
           PY
           GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$GODOT" --version
+          "$GODOT" --path "$DIR" --no-window --editor --quit 2>&1 | tee "$RUNNER_TEMP/import.log"
           "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.ipa" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ"
@@ -126,6 +128,8 @@ jobs:
           test -s "$APP/$EXE"
           lipo -verify_arch arm64 "$APP/$EXE"
           test -n "$(find "$APP" -name '*.pck' -size +0c -print -quit)"
+          /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$APP/Info.plist" || /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$APP/Info.plist"
           mkdir -p package/Payload
           cp -R "$APP" package/Payload/
           (cd package && zip -qry ../Game-unsigned.ipa Payload)
