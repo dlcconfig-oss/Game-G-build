@@ -1,11 +1,11 @@
 workflows:
   godot-ios:
-    name: Godot APK to unsigned IPA
+    name: Godot 3.6 APK to unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 90
     environment:
       vars:
-        GODOT_VERSION: "3.5.3"
+        GODOT_VERSION: "3.6"
     scripts:
       - name: Recover Godot project
         script: |
@@ -139,6 +139,8 @@ workflows:
           p.write_text(s)
           PY
           GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          "$GODOT" --version
+          "$GODOT" --path "$DIR" --no-window --editor --quit 2>&1 | tee "$CM_BUILD_DIR/.build-temp/import.log"
           "$GODOT" --path "$DIR" --no-window --export-debug iOS "$PWD/output/Game.xcodeproj" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ"
@@ -205,3 +207,4 @@ workflows:
       - Game-unsigned.ipa
       - Game-unsigned.zip
       - .build-temp/xcode-build.log
+      - .build-temp/import.log
