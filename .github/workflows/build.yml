@@ -85,6 +85,7 @@ jobs:
           application/short_version="1.0"
           application/version="1.0"
           architectures/arm64=true
+          icons/app_store_1024x1024="res://ios_opaque_icon.png"
           EOF
           python3 - "$DIR/project.godot" <<'PY'
           import sys, re
@@ -100,6 +101,15 @@ jobs:
           else:
               s += "\n[rendering]" + values
           p.write_text(s, encoding="utf-8")
+          PY
+          python3 - "$DIR/ios_opaque_icon.png" <<'PY'
+          import struct, zlib, sys
+          def chunk(t, d):
+              return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t+d))
+          n = 1024
+          raw = (b"\x00" + b"\x36\x42\x56" * n) * n
+          with open(sys.argv[1], "wb") as f:
+              f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n,n,8,2,0,0,0)) + chunk(b"IDAT",zlib.compress(raw)) + chunk(b"IEND",b""))
           PY
           "$GODOT" --version
           "$GODOT" --path "$DIR" --no-window --editor --quit > "$RUNNER_TEMP/import.log" 2>&1 || true
