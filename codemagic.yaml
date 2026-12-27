@@ -13,9 +13,7 @@ workflows:
           mkdir -p "$CM_BUILD_DIR/.build-temp"
           cd "$CM_BUILD_DIR"
           curl -fL https://github.com/dlcconfig-oss/Game-G-build/releases/download/V1.0/Game.apk -o Game.apk
-          curl -fL https://api.github.com/repos/GDRETools/gdsdecomp/releases/tags/v2.7.4 -o gdre-release.json
-          URL=$(python3 -c 'import json; a=json.load(open("gdre-release.json"))["assets"]; print(next(x["browser_download_url"] for x in a if "mac" in x["name"].lower() and x["name"].endswith(".zip")))')
-          curl -fL "$URL" -o gdre.zip
+          curl -fL --retry 3 https://github.com/GDRETools/gdsdecomp/releases/download/v2.7.4/GDRE_tools-v2.7.4-macos.zip -o gdre.zip
           unzip -q gdre.zip -d gdre
           GDRE=$(find gdre -type f -path '*/Contents/MacOS/*' -print -quit)
           test -n "$GDRE"
