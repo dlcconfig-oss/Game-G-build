@@ -85,10 +85,10 @@ workflows:
           p.write_text("\n".join(out) + "\n", encoding="utf-8")
           PY
           GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
-          "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.ipa" || true
+          "$GODOT" --path "$DIR" --no-window --export iOS "$PWD/output/Game.xcodeproj" || true
           PROJ=$(find "$PWD/output" -name '*.xcodeproj' -print -quit)
           test -n "$PROJ"
-          test -s "$PWD/output/Game.pck"
+          test -n "$(find "$PWD/output" -name "*.pck" -size +0c -print -quit)"
           echo "$PROJ" > "$CM_BUILD_DIR/.build-temp/project_path"
       - name: Build unsigned IPA
         script: |
@@ -96,8 +96,8 @@ workflows:
           xcodebuild -list -json -project "$PROJ" > "$CM_BUILD_DIR/.build-temp/schemes.json"
           SCHEME=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["project"]; s=p.get("schemes",[]); assert s, "No Xcode schemes"; print("Game" if "Game" in s else s[0])' "$CM_BUILD_DIR/.build-temp/schemes.json")
           echo "Building scheme: $SCHEME"
-          set -o pipefail
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/.build-temp/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$CM_BUILD_DIR/.build-temp/xcode-build.log"
+          set -eo pipefail
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/.build-temp/build" IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" build 2>&1 | tee "$CM_BUILD_DIR/.build-temp/xcode-build.log"
           APP=$(find "$CM_BUILD_DIR/.build-temp/build/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)
           test -n "$APP"
           EXE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
