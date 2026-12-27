@@ -25,6 +25,13 @@ jobs:
           chmod +x "$GDRE"
           "$GDRE" --headless --recover="$PWD/Game.apk" --output="$PWD/source" > "$RUNNER_TEMP/recovery.log" 2>&1 || { echo "Recovery failed (private log suppressed)"; exit 1; }
           test -n "$(find source -name project.godot -print -quit)"
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = next(Path("source").rglob("project.godot"))
+          m = re.search(r"(?m)^config_version\s*=\s*(\d+)", p.read_text(errors="replace"))
+          print("Project config format:", m.group(1) if m else "unknown")
+          PY
           tar -czf recovered.tar.gz source
       - uses: actions/upload-artifact@v4
         with:
@@ -81,7 +88,7 @@ jobs:
           EOF
           "$GODOT" --version
           "$GODOT" --path "$DIR" --no-window --editor --quit > "$RUNNER_TEMP/import.log" 2>&1 || true
-          "$GODOT" --path "$DIR" --no-window --export "iOS" "$OUT/Game.xcodeproj" > "$RUNNER_TEMP/godot.log" 2>&1 || true
+          "$GODOT" --path "$DIR" --no-window --export "iOS" "$OUT/Game.ipa" > "$RUNNER_TEMP/godot.log" 2>&1 || true
           python3 - <<'PY'
           import os, re
           from pathlib import Path
@@ -97,7 +104,9 @@ jobs:
                       elif re.fullmatch(r"[A-Za-z0-9 _.,:()'\-]+", msg) and re.search(r"(?i)export|template|preset|team|bundle|xcode|platform|project|extension", msg):
                           print("Engine diagnostic:", msg[:200])
                       else:
-                          print("Error category: other engine diagnostic (redacted)")
+                          msg = re.sub(r'["\x27][^"\x27]*["\x27]', '[redacted]', msg)
+                          msg = re.sub(r'\S*[/\\]\S*', '[path]', msg)
+                          print("Engine diagnostic:", msg[:300])
               for line in s.splitlines():
                   if re.match(r"^\s*(?:at:|At:|\s*<C\+\+ Source>)", line):
                       m = re.search(r"([A-Za-z_][A-Za-z_0-9]*\.cpp):([0-9]+)", line)
